@@ -13,7 +13,7 @@ canvas{display:block;width:100vw;height:100vh}
 .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,92vw);max-height:96vh;overflow:auto;padding:24px;display:flex;flex-direction:column;gap:12px;text-align:center;background:#10324aee;border:3px double #e0a93a;border-radius:14px}
 #home,#lobby{display:flex;flex-direction:column;gap:10px}
 h1{font-size:46px;letter-spacing:3px;text-shadow:3px 3px #b5222f}
-select{font:inherit;padding:6px;border-radius:7px;background:#f3e3bd;color:#10324a;max-width:100%}summary{cursor:pointer;margin-bottom:6px}
+select{font:inherit;padding:6px;border-radius:7px;background:#f3e3bd;color:#10324a;max-width:100%}summary{cursor:pointer;margin-bottom:6px}details label{display:block;margin-top:6px}
 input,button{font:inherit;padding:10px;border-radius:7px;border:2px solid #e0a93a;min-width:0}
 input{background:#f3e3bd;color:#10324a;text-align:center}
 button{background:#b5222f;color:#fff4d8;cursor:pointer}
@@ -34,7 +34,9 @@ ul{list-style:none;padding:0;line-height:1.8}
     <input id="name" maxlength="12" placeholder="Your callsign">
     <button id="create">Create Room</button>
     <div class="row"><input id="code" maxlength="4" placeholder="Code"><button id="join">Join Room</button></div>
-    <details><summary>Settings</summary><label>W key <select id="ws"><option value="down">dives (S climbs)</option><option value="up">climbs (S dives)</option></select></label></details>
+    <details><summary>Settings</summary><label>W key <select id="ws"><option value="down">dives (S climbs)</option><option value="up">climbs (S dives)</option></select></label>
+    <label>Steering <select id="ctl"><option value="keys">Keyboard</option><option value="mouse">Mouse</option></select></label>
+    <label>Mouse up <select id="my"><option value="climb">climbs</option><option value="dive">dives</option></select></label></details>
     <label id="maprow">Map <select id="map"><option value="0">Islands</option><option value="1">City</option><option value="2">Valleys and mountains</option><option value="3">Challenge: flak valleys</option></select></label>
     <button id="solo">Play Solo (vs Bots)</button>
     <small>Turn: A D or ← →. Dive or climb: W and S. Throttle and airbrake: ↑ ↓.<br>Fire: Space or J. Boost: Shift or K. First to 5 kills wins.</small>
@@ -127,7 +129,7 @@ function accept(c){
 }
 function hostData(g,m){
   g.last=performance.now();
-  if(m&&m.t==='in'&&m.seq>g.seq){g.seq=m.seq;for(const k of ['left','right','throttle','brake','boost','fire','up','down'])g.inp[k]=!!m[k]}
+  if(m&&m.t==='in'&&m.seq>g.seq){g.seq=m.seq;for(const a of ['mx','my'])g.inp[a]=clamp(+m[a]||0,-1,1);for(const k of ['left','right','throttle','brake','boost','fire','up','down'])g.inp[k]=!!m[k]}
   if(m&&m.t==='bye')for(const [k,v] of conns)if(v===g)drop(k);
 }
 function drop(key){
@@ -298,8 +300,8 @@ function step(dt){
     const i=p.bot?botInput(p):p.id===myId?localInput():p.inp;
     p.prot=Math.max(0,p.prot-dt);
     p.bo=!!i.boost&&p.boost>.02;p.boost=clamp(p.boost+(p.bo?-.4:.15)*dt,0,1);
-    p.a+=((i.right?1:0)-(i.left?1:0))*(p.bo?1.4:i.brake?2.7:2)*dt;
-    p.pit+=(((i.up?1:0)-(i.down?1:0))*.6-p.pit)*Math.min(1,3*dt);p.h=clamp(p.h+Math.sin(p.pit)*p.sp*dt,35,450);
+    p.a+=clamp((i.right?1:0)-(i.left?1:0)+(i.mx||0),-1,1)*(p.bo?1.4:i.brake?2.7:2)*dt;
+    p.pit+=(clamp((i.up?1:0)-(i.down?1:0)+(i.my||0),-1,1)*.6-p.pit)*Math.min(1,3*dt);p.h=clamp(p.h+Math.sin(p.pit)*p.sp*dt,35,450);
     p.sp+=((p.bo?370:i.brake?145:i.throttle?275:215)-Math.sin(p.pit)*80-p.sp)*2*dt;
     const k=Math.min(1,4.5*dt),c=Math.cos(p.a),s=Math.sin(p.a);
     const g=p.sp*Math.cos(p.pit);p.vx+=(c*g-p.vx)*k;p.vy+=(s*g-p.vy)*k;
@@ -553,6 +555,10 @@ function hud(me){
     x.strokeStyle='#fffc';x.lineWidth=2;x.beginPath();x.arc(q.x,q.y,13,0,TAU);x.stroke();oval(q.x,q.y,2,2,'#fff');
     text('Altitude '+Math.round(me.h),w/2,h-76,13,'#fff','center');
   }
+  if($('ctl').value==='mouse'&&G.win<0){
+    if(document.pointerLockElement){x.strokeStyle='#fff6';x.beginPath();x.arc(w/2,h/2,44,0,TAU);x.stroke();oval(w/2+stick.x*44,h/2+stick.y*44,5,5,'#ffd35a')}
+    else text('Click to steer with the mouse. Esc releases it.',w/2,h*.28,18,'#fff','center');
+  }
   [...G.p].sort((a,b)=>b.k-a.k).forEach((p,i)=>{oval(18,22+i*22,6,6,LIV[p.id][0]);text(`${p.name}  ${p.k}`,30,27+i*22,15)});
   if(!me)return;
   const bw=Math.min(230,w-190),bx=Math.max(12,Math.min((w-bw)/2,w-bw-160));
@@ -576,7 +582,17 @@ function hud(me){
 /* ========== UI Controller ========== */
 const keys={};
 const held=(...k)=>k.some(c=>keys[c]);
-function localInput(){return{left:held('KeyA','ArrowLeft'),right:held('KeyD','ArrowRight'),throttle:held('ArrowUp'),brake:held('ArrowDown'),up:held($('ws').value==='up'?'KeyW':'KeyS'),down:held($('ws').value==='up'?'KeyS':'KeyW'),boost:held('ShiftLeft','ShiftRight','KeyK'),fire:held('Space','KeyJ')}}
+/* Mouse steering: the locked pointer moves a virtual stick that stays where you leave it */
+const stick={x:0,y:0};
+const dead=v=>Math.abs(v)<.07?0:v;
+function mouseAxes(){const on=$('ctl').value==='mouse';return{mx:on?dead(stick.x):0,my:on?dead(stick.y)*($('my').value==='dive'?1:-1):0}}
+addEventListener('mousemove',e=>{if(document.pointerLockElement===$('c')){stick.x=clamp(stick.x+e.movementX/180,-1,1);stick.y=clamp(stick.y+e.movementY/180,-1,1)}});
+document.addEventListener('pointerlockchange',()=>{stick.x=stick.y=0;sendInput()});
+addEventListener('click',e=>{
+  if($('ctl').value!=='mouse'||mode==='demo'||!$('menu').hidden||G.win>=0||document.pointerLockElement||['leave','mute'].includes(e.target.id))return;
+  const q=$('c').requestPointerLock&&$('c').requestPointerLock();if(q&&q.catch)q.catch(()=>{});
+});
+function localInput(){return{left:held('KeyA','ArrowLeft'),right:held('KeyD','ArrowRight'),throttle:held('ArrowUp'),brake:held('ArrowDown'),up:held($('ws').value==='up'?'KeyW':'KeyS'),down:held($('ws').value==='up'?'KeyS':'KeyW'),boost:held('ShiftLeft','ShiftRight','KeyK'),fire:held('Space','KeyJ'),...mouseAxes()}}
 function onKey(e,down){
   unlock();if(/INPUT|SELECT/.test(e.target.tagName))return;
   if(/^(Arrow|Space)/.test(e.code)&&mode!=='demo')e.preventDefault();
@@ -592,7 +608,7 @@ addEventListener('pagehide',()=>{if(host)send(host.rel,{t:'bye'});if(peer)peer.d
 function ui(view){
   $('menu').hidden=view==='play';$('home').hidden=view!=='home';$('lobby').hidden=view!=='lobby';
   $('leave').hidden=view!=='play';$('tag').textContent=code?'Room '+code:'';
-  $('badge').textContent='Room '+code;(view==='home'?$('solo'):view==='lobby'?$('start'):$('again')).before($('maprow'));$('map').disabled=!!host;$('start').hidden=!!host;
+  $('badge').textContent='Room '+code;(view==='home'?$('solo'):view==='lobby'?$('start'):$('again')).before($('maprow'));$('map').disabled=!!host;if(view!=='play'&&document.pointerLockElement)document.exitPointerLock();$('start').hidden=!!host;
 }
 function showList(list){
   $('list').replaceChildren(...list.map(p=>{const li=document.createElement('li');li.textContent='● '+clean(p.name);li.style.color=['#ff7b7b','#8db8ff','#c3d975'][p.id];return li}));
@@ -600,8 +616,10 @@ function showList(list){
 }
 try{$('name').value=localStorage.getItem('propclash-name')||''}catch(e){}
 $('name').oninput=()=>{try{localStorage.setItem('propclash-name',$('name').value)}catch(e){}};
-try{$('ws').value=localStorage.getItem('propclash-ws')||'down'}catch(e){}
-$('ws').onchange=function(){this.blur();try{localStorage.setItem('propclash-ws',this.value)}catch(e){}};
+for(const id of ['ws','ctl','my']){
+  const el=$(id);try{el.value=localStorage.getItem('propclash-'+id)||el.value}catch(e){}
+  el.onchange=()=>{el.blur();try{localStorage.setItem('propclash-'+id,el.value)}catch(e){}};
+}
 $('map').onchange=function(){this.blur();if(mode==='demo'&&!host){loadMap(+this.value);demo()}};
 $('create').onclick=createRoom;$('join').onclick=joinRoom;
 $('code').onkeydown=e=>{if(e.key==='Enter')joinRoom()};
@@ -627,6 +645,8 @@ function update(now){
   }
   network(dt,performance.now());effects(dt);
   const over=mode!=='demo'&&G.win>=0;
+  if(over&&document.pointerLockElement)document.exitPointerLock();
+  if(G.p.some(p=>p.id===myId&&p.dead>0))stick.x=stick.y=0;
   $('win').hidden=!over;
   if(over){
     const p=G.p.find(q=>q.id===G.win);
